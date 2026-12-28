@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>LongScript · 视频转文字</title>
+  <style>
+    :root {
+      font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+      color: #253244;
+      background: #f2f5f8;
+      line-height: 1.6;
+      --primary: #16584d;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 760px; margin: 0 auto; padding: 42px 22px 64px; }
+    header { margin-bottom: 24px; }
+    .brand { color: var(--primary); margin: 0; font-weight: 750; letter-spacing: .025em; }
+    h1 { margin: 4px 0 6px; color: #172935; font-size: clamp(1.85rem, 5vw, 2.7rem); }
+    h2 { margin: 0; font-size: 1.2rem; }
+    section { padding: clamp(18px, 4vw, 28px); background: white; border: 1px solid #d6dfe5; border-radius: 12px; }
+    section + section { margin-top: 16px; }
+    label { display: block; font-weight: 700; margin-bottom: 8px; }
+    input { display: block; width: 100%; background: #f6f8fa; color: inherit; padding: 12px; border: 1px solid #d6dfe5; border-radius: 8px; }
+    input::file-selector-button { padding: 7px 12px; margin-right: 12px; border: 1px solid #cbd6de; border-radius: 5px; font: inherit; color: #253244; background: white; cursor: pointer; }
+    .hint { color: #536375; font-size: .9rem; margin: 8px 0 14px; }
+    #mode[data-mode="mock"] { background: #fff3d3; color: #694300; font-weight: 700; border-radius: 6px; padding: 6px 10px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+    button, a { border-radius: 6px; padding: 8px 16px; font: inherit; font-weight: 700; }
+    button { background: var(--primary); border: 1px solid var(--primary); color: white; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .6; }
+    a { border: 1px solid #9cbeb6; color: var(--primary); text-decoration: none; }
+    :focus-visible { outline: 2px solid #257969; outline-offset: 3px; }
+    #status { margin: 0; }
+    #error { margin: 12px 0 0; color: #9b2826; }
+    .result-header { justify-content: space-between; }
+    pre { margin: 14px 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="brand">LongScript</p>
+    <h1>视频转文字</h1>
+  </header>
+  <section aria-label="上传视频">
+    <form id="upload">
+      <label for="file">选择 MP4 视频</label>
+      <input id="file" name="file" type="file" accept=".mp4,video/mp4" aria-describedby="limits mode" required disabled>
+      <p id="limits" class="hint"></p>
+      <p id="mode" class="hint">正在读取转写配置…</p>
+      <div class="actions">
+        <button id="start" type="submit" disabled>开始转写</button>
+        <p id="status" role="status"></p>
+      </div>
+      <p id="error" role="alert" hidden></p>
+    </form>
+  </section>
+  <section id="result" aria-labelledby="result-title" hidden>
+    <div class="actions result-header">
+      <h2 id="result-title">转写预览</h2>
+      <a id="download" download="transcript.txt">下载 TXT</a>
+    </div>
+    <pre id="preview" tabindex="0"></pre>
+  </section>
+</main>
+<script>
+  const form = document.querySelector("#upload");
+  const fileInput = document.querySelector("#file");
+  const startButton = document.querySelector("#start");
+  const statusLine = document.querySelector("#status");
+  const errorLine = document.querySelector("#error");
+  const modeLine = document.querySelector("#mode");
+  const result = document.querySelector("#result");
+  const preview = document.querySelector("#preview");
+  const download = document.querySelector("#download");
+  let config;
+  let busy = false;
+  let downloadUrl;
+
+  function clearResult() {
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    downloadUrl = undefined;
+    download.removeAttribute("href");
+    result.hidden = true;
+    preview.textContent = "";
+    errorLine.hidden = true;
+    errorLine.textContent = "";
+    statusLine.textContent = "";
+    delete form.dataset.measurement;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    fileInput.disabled = value || !config;
+    startButton.disabled = value || !config || fileInput.files.length !== 1;
+    form.setAttribute("aria-busy", String(value));
+  }
+
+  function showError(message) {
+    errorLine.textContent = message;
+    errorLine.hidden = false;
+    statusLine.textContent = "";
+  }
+
+  fetch("/api/config", {cache: "no-store"})
+    .then(response => {
+      if (!response.ok) throw new Error();
+      return response.json();
+    })
+    .then(value => {
+      config = value;
+      modeLine.dataset.mode = config.mode;
+      modeLine.textContent = config.mode === "mock"
+        ? "模拟模式 · 当前生成测试稿件。"
+        : "云端转写会将提取的音频发送给阿里云百炼。请选择允许上传的素材。";
+      document.querySelector("#limits").textContent =
+        `单个 MP4，最多 ${config.maxFileBytes / 1048576} MiB、${config.maxDurationSeconds} 秒。`;
+      setBusy(false);
+    })
+    .catch(() => {
+      modeLine.textContent = "无法读取转写配置，请刷新页面重试。";
+    });
+
+  fileInput.addEventListener("change", () => {
+    clearResult();
+    setBusy(false);
+  });
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (busy || !config || fileInput.files.length !== 1) return;
+    const clickedAt = performance.now();
+    clearResult();
+    if (fileInput.files[0].size > config.maxFileBytes) {
+      showError("文件大小超过当前版本限制。");
+      return;
+    }
+    const data = new FormData(form);
+    const xhr = new XMLHttpRequest();
+    const measurement = {mode: config.mode};
+    xhr.open("POST", "/api/transcriptions");
+    xhr.responseType = "json";
+    let sentAt;
+    xhr.upload.addEventListener("load", () => {
+      measurement.upload_ms = performance.now() - sentAt;
+      statusLine.textContent = "视频已上传，正在转写…";
+    });
+    xhr.addEventListener("load", () => {
+      measurement.http_ms = performance.now() - sentAt;
+      measurement.status = xhr.status;
+      measurement.request_id = xhr.getResponseHeader("X-Request-Id");
+      measurement.duration_s = xhr.getResponseHeader("X-Video-Duration-Seconds");
+      measurement.audio_bytes = xhr.getResponseHeader("X-Audio-Bytes");
+      measurement.audio_duration_s = xhr.getResponseHeader("X-Audio-Duration-Seconds");
+      const timing = xhr.getResponseHeader("Server-Timing") || "";
+      for (const match of timing.matchAll(/(save_probe|extract|asr);dur=([0-9.]+)/g)) {
+        measurement[match[1] + "_ms"] = Number(match[2]);
+      }
+      const response = xhr.response;
+      if (xhr.status === 200 && typeof response?.text === "string" && response.text.trim()) {
+        const txtStartedAt = performance.now();
+        const blob = new Blob([response.text], {type: "text/plain;charset=utf-8"});
+        measurement.txt_ms = performance.now() - txtStartedAt;
+        downloadUrl = URL.createObjectURL(blob);
+        download.href = downloadUrl;
+        download.download = response.fileName;
+        preview.textContent = response.text;
+        result.hidden = false;
+        measurement.total_ms = performance.now() - clickedAt;
+        measurement.success = true;
+        statusLine.textContent = "转写完成";
+      } else {
+        measurement.success = false;
+        measurement.error_code = response?.code || "HTTP_ERROR";
+        showError(response?.message || "转写失败，请重试。");
+      }
+    });
+    xhr.addEventListener("error", () => {
+      measurement.http_ms = performance.now() - sentAt;
+      measurement.success = false;
+      measurement.error_code = "NETWORK_ERROR";
+      showError("无法连接本机转写服务，请检查服务是否仍在运行。");
+    });
+    xhr.addEventListener("loadend", () => {
+      form.dataset.measurement = JSON.stringify(measurement);
+      setBusy(false);
+    });
+    setBusy(true);
+    statusLine.textContent = "正在上传…";
+    sentAt = performance.now();
+    xhr.send(data);
+  });
+</script>
+</body>
+</html>
