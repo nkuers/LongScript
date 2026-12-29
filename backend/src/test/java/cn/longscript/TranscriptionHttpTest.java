@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -17,8 +18,15 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.apache.catalina.core.ApplicationPart;
+import org.apache.tomcat.util.http.fileupload.disk.DiskFileItem;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,21 +43,27 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.servlet.multipart.max-file-size=1KB",
         "spring.servlet.multipart.max-request-size=1600B",
+        "spring.servlet.multipart.file-size-threshold=0B",
+        "longscript.asr-mock=true",
+        "longscript.benchmark-sha256=true",
         "longscript.max-duration=2s"
 })
 class TranscriptionHttpTest {
     private static final Path WORK = temporaryRoot();
+    private static final Path SPOOL = temporaryRoot();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
     @MockitoBean MediaProcess tools;
     @MockitoBean AsrClient asr;
-    private final List<Path> workPaths = new ArrayList<>();
-    private final List<String> audioContents = new ArrayList<>();
+    private final List<Path> workPaths = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> audioContents = Collections.synchronizedList(new ArrayList<>());
+    private final CountDownLatch concurrentProbes = new CountDownLatch(2);
 
     @DynamicPropertySource
     static void workDirectory(DynamicPropertyRegistry registry) {
         registry.add("longscript.work-directory", WORK::toString);
+        registry.add("spring.servlet.multipart.location", SPOOL::toString);
     }
 
     @BeforeEach
@@ -60,7 +74,14 @@ class TranscriptionHttpTest {
             Path workingDirectory = call.getArgument(1);
             if (outputOrInput.getFileName().toString().equals("input.mp4")) {
                 workPaths.add(workingDirectory);
-                return switch (Files.readString(outputOrInput)) {
+                String source = Files.readString(outputOrInput);
+                if (source.startsWith("concurrent-")) {
+                    concurrentProbes.countDown();
+                    if (!concurrentProbes.await(8, TimeUnit.SECONDS)) {
+                        throw new AssertionError("Expected both requests to reach media probing");
+                    }
+                }
+                return switch (source) {
                     case "no-audio" -> probe("1.5", false, "isom");
                     case "long" -> probe("2.25", true, "isom");
                     case "quicktime" -> probe("1.5", true, "qt  ");
@@ -99,16 +120,20 @@ class TranscriptionHttpTest {
     }
 
     @AfterEach
-    void requestDirectoriesAreCleaned() throws IOException {
-        try (var directories = Files.list(WORK)) {
-            assertThat(directories.toList()).isEmpty();
+    void requestDirectoriesAreCleaned() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while ((!isEmpty(WORK) || !isEmpty(SPOOL)) && System.nanoTime() < deadline) {
+            Thread.sleep(20);
         }
+        assertThat(isEmpty(WORK)).as("application request directory").isTrue();
+        assertThat(isEmpty(SPOOL)).as("Tomcat multipart spool").isTrue();
     }
 
     @AfterAll
     static void release() throws IOException {
         HTTP.close();
         Files.delete(WORK);
+        Files.delete(SPOOL);
     }
 
     @Test
@@ -176,6 +201,79 @@ class TranscriptionHttpTest {
         }
     }
 
+    @Test
+    void concurrentSameNamesKeepTheirOwnFilesAndHashes() throws Exception {
+        Upload first = upload("same.mp4", "concurrent-first");
+        Upload second = upload("same.mp4", "concurrent-second");
+        var firstResponse = HTTP.sendAsync(request(first), HttpResponse.BodyHandlers.ofString());
+        var secondResponse = HTTP.sendAsync(request(second), HttpResponse.BodyHandlers.ofString());
+        assertTranscriptAndHash(firstResponse.get(12, TimeUnit.SECONDS), first);
+        assertTranscriptAndHash(secondResponse.get(12, TimeUnit.SECONDS), second);
+        assertThat(workPaths).hasSize(2).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void unavailableWorkDirectoryDoesNotLeaveAnUploadOrCallAsr() throws Exception {
+        Files.delete(WORK);
+        try {
+            Files.createFile(WORK);
+            assertResponse(post(upload("same.mp4", "first")), 500, "INTERNAL_ERROR");
+            verifyNoInteractions(asr, tools);
+        } finally {
+            Files.deleteIfExists(WORK);
+            Files.createDirectory(WORK);
+        }
+    }
+
+    @Test
+    void tomcatWriteFailureLeavesTheOriginalPartAvailableForCleanup() throws Exception {
+        var item = new DiskFileItem("file", "video/mp4", false, "same.mp4", 0, SPOOL.toFile());
+        byte[] source = "physical disk part".getBytes(StandardCharsets.UTF_8);
+        try (var stream = item.getOutputStream()) {
+            stream.write(source);
+        }
+        var part = new ApplicationPart(item, SPOOL.toFile());
+        try {
+            Path target = WORK.resolve("missing-parent").resolve("input.mp4");
+            assertThatExceptionOfType(IOException.class).isThrownBy(() -> TranscriptionService.save(part, target));
+            assertThat(Files.exists(target)).isFalse();
+            assertThat(Files.readAllBytes(item.getStoreLocation().toPath())).isEqualTo(source);
+        } finally {
+            part.delete();
+        }
+    }
+
+    @Test
+    void truncatedClientBodyDoesNotReachMediaOrAsr() throws Exception {
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(6000);
+            String prefix = "--cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"cut.mp4\"\r\n"
+                    + "Content-Type: video/mp4\r\n\r\npartial";
+            String start = "POST /api/transcriptions HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+                    + "Content-Type: multipart/form-data; boundary=cut\r\nContent-Length: "
+                    + (prefix.length() + 500) + "\r\n\r\n";
+            socket.getOutputStream().write((start + prefix).getBytes(StandardCharsets.US_ASCII));
+            socket.shutdownOutput();
+            String response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(response).startsWith("HTTP/1.1 400");
+        }
+        verifyNoInteractions(asr, tools);
+    }
+
+    private static boolean isEmpty(Path path) throws IOException {
+        try (var children = Files.list(path)) {
+            return children.findAny().isEmpty();
+        }
+    }
+
+    private void assertTranscriptAndHash(HttpResponse<String> response, Upload upload) throws Exception {
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(response.body()).path("text").asText())
+                .isEqualTo("【模拟】中文\n" + new String(upload.data(), StandardCharsets.UTF_8));
+        String expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(upload.data()));
+        assertThat(response.headers().firstValue("X-Benchmark-Video-Sha256")).contains(expected);
+    }
+
     private void assertResponse(HttpResponse<String> response, int status, String code) throws Exception {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
         var body = json.readTree(response.body());
@@ -189,6 +287,10 @@ class TranscriptionHttpTest {
     }
 
     private HttpResponse<String> post(Upload... uploads) throws Exception {
+        return HTTP.send(request(uploads), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(Upload... uploads) throws IOException {
         String boundary = "LongScriptTestBoundary";
         var body = new ByteArrayOutputStream();
         for (Upload upload : uploads) {
@@ -199,10 +301,9 @@ class TranscriptionHttpTest {
             body.write("\r\n".getBytes(StandardCharsets.UTF_8));
         }
         body.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
-        var request = HttpRequest.newBuilder(base("/api/transcriptions"))
+        return HttpRequest.newBuilder(base("/api/transcriptions"))
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build();
-        return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private URI base(String path) {

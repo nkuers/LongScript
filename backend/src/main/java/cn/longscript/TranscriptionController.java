@@ -65,6 +65,9 @@ class TranscriptionController {
             if (measurement.duration != null) {
                 response.setHeader("X-Video-Duration-Seconds", measurement.duration.toString());
             }
+            if (measurement.videoSha256 != null) {
+                response.setHeader("X-Benchmark-Video-Sha256", measurement.videoSha256);
+            }
             if (measurement.audioBytes != null) {
                 response.setHeader("X-Audio-Bytes", measurement.audioBytes.toString());
                 response.setHeader("X-Audio-Duration-Seconds", measurement.audioDuration.toString());

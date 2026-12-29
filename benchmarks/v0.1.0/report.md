@@ -101,3 +101,23 @@ JUnit 共 31 项通过，0 失败，0 跳过。可复查 `backend/target/surefir
 复测构建 `v0.1.0-jar-c9674afb0b7782cb` 的 36 项 JUnit 测试全部通过。T06 新增本机 HTTP 替身用例，验证百炼返回 `finish_reason: length` 时，应用响应 502 `ASR_TRUNCATED`，无文稿返回且仅调用一次上游。
 
 T05 浏览器冒烟以合成视频的实际字节数作为文件上限。超限文件在发送 POST 前被拦截，恰好达到上限的样本转写成功，三次下载内容一致。后端 HTTP 冒烟仍独立验证文件和请求超限都返回 413。本机复测证据位于 `scripts/.work/smoke-f26e55d30f26484b83fd7af90daca752/` 和 `scripts/.work/20261228T082856478Z-b9797dff/`。这次回归使用模拟 ASR 和本机 HTTP 替身，[raw.csv](raw.csv) 记录的是此前的性能基线。
+
+## 10 GiB、2 小时配置下的 7 GB 上传实测
+
+使用构建 `v0.1.0-jar-a2d79f21dbcf68cb`，浏览器从本机向运行于 F 盘的 LongScript 完整上传 `samples/sample_7GB.mp4`。应用文件上限为 10 GiB，multipart 请求上限为 10 GiB + 5 MiB，视频时长上限为 2 小时。摄入样本原始大小为 7,572,580,632 字节，实际时长为 3,519.0435 秒。
+
+| 指标 | 本次实测 |
+|---|---:|
+| 浏览器上传 | 91.217 秒 |
+| 服务端复制与视频探测 | 15.808 秒 |
+| FFmpeg 提取与 MP3 探测 | 12.667 秒 |
+| HTTP 总耗时 | 119.762 秒 |
+| 提取音频 | 28,153,025 字节，3,518.976 秒 |
+| 临时文件合计大小的采样峰值 | 14.11 GiB |
+| 请求结束后残留临时目录或文件 | 0 |
+
+真实 ASR 适配器在连接上游前返回 422 `ASR_AUDIO_TOO_LONG`。浏览器显示错误并恢复操作。该 MP3 超出百炼同步接口的 5 分钟限制，编码后的体积也超过 10 MB。本次试验使用本机地址配置适配器，百炼调用数和费用均为零。[百炼输入约束](https://help.aliyun.com/zh/model-studio/non-realtime-speech-recognition-user-guide)
+
+另行发送声明长度比请求上限多 1 字节的请求头，应用在接收正文前返回 413 `FILE_TOO_LARGE`。浏览器及服务端证据位于 `scripts/.work/large-limits-20261228T120434761Z/`。这次用单个 7 GB 样本验证同步上传和音频提取，10 GiB 与 2 小时输入边界未做完整传输测试。
+
+本次计时取自浏览器 JSON 和服务端阶段日志。监控脚本在浏览器写出结果后未能确认辅助进程的退出码，未采集本轮 JVM 峰值。36 项 JUnit 测试和小样本 HTTP、Edge 冒烟通过，后者证据位于 `scripts/.work/smoke-4e7544ee13f549c8a6b481a54754f872/`。

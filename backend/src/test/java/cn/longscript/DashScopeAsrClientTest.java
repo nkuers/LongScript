@@ -122,7 +122,7 @@ class DashScopeAsrClientTest {
         respond(200, "", 0);
         assertError(ASR_NOT_CONFIGURED, () -> client(null, Duration.ofSeconds(1)).transcribe(audio, 1));
         var configured = client("fixture-key", Duration.ofSeconds(1));
-        assertError(TOO_LONG, () -> configured.transcribe(audio, 300.01));
+        assertError(ASR_AUDIO_TOO_LONG, () -> configured.transcribe(audio, 300.01));
         Files.write(audio, new byte[7_500_000]);
         assertError(AUDIO_TOO_LARGE, () -> configured.transcribe(audio, 1));
         Files.write(audio, new byte[0]);

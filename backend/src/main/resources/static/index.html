@@ -156,8 +156,10 @@
       measurement.duration_s = xhr.getResponseHeader("X-Video-Duration-Seconds");
       measurement.audio_bytes = xhr.getResponseHeader("X-Audio-Bytes");
       measurement.audio_duration_s = xhr.getResponseHeader("X-Audio-Duration-Seconds");
+      const sha256 = xhr.getResponseHeader("X-Benchmark-Video-Sha256");
+      if (sha256) measurement.video_sha256 = sha256;
       const timing = xhr.getResponseHeader("Server-Timing") || "";
-      for (const match of timing.matchAll(/(save_probe|extract|asr);dur=([0-9.]+)/g)) {
+      for (const match of timing.matchAll(/(save_probe|save|probe|extract|asr);dur=([0-9.]+)/g)) {
         measurement[match[1] + "_ms"] = Number(match[2]);
       }
       const response = xhr.response;

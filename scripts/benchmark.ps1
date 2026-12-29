@@ -11,6 +11,7 @@ param(
     [Parameter(ParameterSetName='Real')][double]$EstimatedRateCnyPerSecond,
     [string]$ReferencePath,
     [string]$BrowserPath,
+    [string]$JarPath,
     [string]$OutputCsv,
     [ValidateRange(1024,65535)][int]$Port = 8087,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._-]*$')][string]$Phase = 'baseline'
@@ -31,8 +32,10 @@ $reference = if ($ReferencePath) {
 if ($ReferencePath -and @($reference).Count -ne 3) { throw 'ReferencePath must contain exactly three nonempty UTF-8 lines.' }
 if (-not $OutputCsv) { $OutputCsv = Join-Path $root 'benchmarks/v0.1.0/raw.csv' }
 $OutputCsv = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputCsv)
-$jar = Join-Path $root 'backend/target/longscript-0.1.0.jar'
-if (-not (Test-Path -LiteralPath $jar)) { throw 'Build backend/target/longscript-0.1.0.jar first.' }
+$version = ([xml](Get-Content -Raw -LiteralPath (Join-Path $root 'backend/pom.xml'))).project.version
+if (-not $JarPath) { $JarPath = Join-Path $root "backend/target/longscript-$version.jar" }
+if (-not (Test-Path -LiteralPath $JarPath -PathType Leaf)) { throw "Build the JAR first: $JarPath" }
+$jar = (Resolve-Path -LiteralPath $JarPath).Path
 $java = (Get-Command java -CommandType Application | Select-Object -First 1).Source
 $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
 if ([int]((& $node --version).TrimStart('v').Split('.')[0]) -lt 22) { throw 'Node.js 22+ is required for the browser check.' }
@@ -57,7 +60,7 @@ $null = New-Item -Path $temp -ItemType Directory -Force
 $stdout = Join-Path $workspace 'server.log'
 $stderr = Join-Path $workspace 'server.err.log'
 $baseUrl = "http://127.0.0.1:$Port"
-$revision = 'v0.1.0-jar-' + (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant().Substring(0, 16)
+$revision = 'jar-' + (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant().Substring(0, 16)
 $expectedMock = if ($Real) { 'false' } else { 'true' }
 
 Add-Type -AssemblyName System.Net.Http
@@ -73,7 +76,8 @@ try {
         if (-not $Real) { $env:DASHSCOPE_API_KEY = $null }
         $javaArguments = @(
             '-jar', ('"{0}"' -f $jar), "--server.port=$Port",
-            "--longscript.asr-mock=$expectedMock", ('"--longscript.work-directory={0}"' -f $temp)
+            "--longscript.asr-mock=$expectedMock",
+            ('"--spring.servlet.multipart.location={0}"' -f $temp), ('"--longscript.work-directory={0}"' -f $temp)
         )
         if ($oversizeSample) {
             # Use the valid sample's exact size as the upload boundary.

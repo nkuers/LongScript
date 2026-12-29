@@ -9,6 +9,7 @@ final class TranscriptionException extends RuntimeException {
         INVALID_MEDIA(HttpStatus.UNPROCESSABLE_ENTITY, "文件损坏、不是有效的 MP4 视频，或无法读取音轨。"),
         NO_AUDIO(HttpStatus.UNPROCESSABLE_ENTITY, "视频没有音轨。"),
         TOO_LONG(HttpStatus.UNPROCESSABLE_ENTITY, "视频超过允许的时长。"),
+        ASR_AUDIO_TOO_LONG(HttpStatus.UNPROCESSABLE_ENTITY, "已提取音频，但语音识别服务单次最多接收 5 分钟音频。"),
         AUDIO_TOO_LARGE(HttpStatus.UNPROCESSABLE_ENTITY, "提取的音频超过语音识别服务的输入限制。"),
         NO_SPEECH(HttpStatus.UNPROCESSABLE_ENTITY, "音轨中未识别到有效语音。本次请求可能已调用云端识别。"),
         MEDIA_TOOL_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "无法启动媒体工具，请检查 FFmpeg 和 FFprobe。"),

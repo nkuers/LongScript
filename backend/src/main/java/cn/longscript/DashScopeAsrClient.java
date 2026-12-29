@@ -51,7 +51,7 @@ final class DashScopeAsrClient implements AsrClient {
             throw new TranscriptionException(ASR_NOT_CONFIGURED);
         }
         if (audioDuration > MAX_AUDIO_SECONDS) {
-            throw new TranscriptionException(TOO_LONG);
+            throw new TranscriptionException(ASR_AUDIO_TOO_LONG);
         }
         HttpRequest request;
         try {

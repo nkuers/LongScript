@@ -5,6 +5,7 @@ import path from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 
 const [browserPath, profile, baseUrl, sample, mode, downloads, invalidSample, oversizeSample] = process.argv.slice(2);
+const responseTimeout = Number(process.env.LONGSCRIPT_BROWSER_TIMEOUT_MS || 190_000);
 const pauseUntil = async (probe, timeoutMs) => {
     const deadline = performance.now() + timeoutMs;
     do {
@@ -135,7 +136,7 @@ try {
     await pauseUntil(() => devTools.evaluate("!document.querySelector('#start').disabled"), 3000);
     await devTools.click("#start");
     await devTools.evaluate("document.querySelector('#start').click(); true");
-    measurement = await pauseUntil(() => devTools.evaluate("JSON.parse(document.querySelector('#upload').dataset.measurement || 'null')"), 190_000);
+    measurement = await pauseUntil(() => devTools.evaluate("JSON.parse(document.querySelector('#upload').dataset.measurement || 'null')"), responseTimeout);
     assert.equal(devTools.posts, 1, "One upload after two immediate clicks");
     if (measurement.success) {
         const text = await devTools.evaluate("document.querySelector('#preview').textContent");

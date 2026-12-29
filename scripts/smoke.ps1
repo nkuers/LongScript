@@ -5,6 +5,7 @@ param(
     [Parameter(ParameterSetName='Mock')][switch]$Mock,
     [string]$ReferencePath,
     [string]$BrowserPath,
+    [string]$JarPath,
     [ValidateRange(1024,65534)][int]$Port = 8086
 )
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,7 @@ $browserArguments = @{
     SampleId = 'smoke'; Port = $Port + 1; Phase = 'smoke'; OutputCsv = (Join-Path $workspace 'browser.csv')
 }
 if ($BrowserPath) { $browserArguments.BrowserPath = $BrowserPath }
+if ($JarPath) { $browserArguments.JarPath = $JarPath }
 if ($ReferencePath) { $browserArguments.ReferencePath = $ReferencePath }
 if ($Real) {
     if (-not $SamplePath) { throw 'Real mode requires an explicitly authorized SamplePath.' }
@@ -26,8 +28,10 @@ if ($Real) {
 
 $ffmpeg = if ($env:FFMPEG_PATH) { $env:FFMPEG_PATH } else { (Get-Command ffmpeg -CommandType Application | Select-Object -First 1).Source }
 $java = (Get-Command java -CommandType Application | Select-Object -First 1).Source
-$jar = Join-Path $root 'backend/target/longscript-0.1.0.jar'
-if (-not (Test-Path -LiteralPath $jar)) { throw 'Build backend/target/longscript-0.1.0.jar first.' }
+$version = ([xml](Get-Content -Raw -LiteralPath (Join-Path $root 'backend/pom.xml'))).project.version
+if (-not $JarPath) { $JarPath = Join-Path $root "backend/target/longscript-$version.jar" }
+if (-not (Test-Path -LiteralPath $JarPath -PathType Leaf)) { throw "Build the JAR first: $JarPath" }
+$jar = (Resolve-Path -LiteralPath $JarPath).Path
 $first = Join-Path $workspace 'tone.mp4'
 $second = Join-Path $workspace 'other.mp4'
 $silent = Join-Path $workspace 'no-audio.mp4'
@@ -94,7 +98,8 @@ try {
         $env:DASHSCOPE_API_KEY = $null
         $server = Start-Process -FilePath $java -ArgumentList @(
             '-jar', ('"{0}"' -f $jar), "--server.port=$Port", '--longscript.asr-mock=true',
-            ('"--longscript.work-directory={0}"' -f $temp), '--longscript.max-duration=2s',
+            ('"--spring.servlet.multipart.location={0}"' -f $temp), ('"--longscript.work-directory={0}"' -f $temp),
+            '--longscript.max-duration=2s',
             '--spring.servlet.multipart.max-file-size=32KB', '--spring.servlet.multipart.max-request-size=40KB'
         ) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     } finally {

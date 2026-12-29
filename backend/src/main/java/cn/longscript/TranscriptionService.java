@@ -4,8 +4,13 @@ import static cn.longscript.TranscriptionException.ErrorCode.INTERNAL_ERROR;
 
 import jakarta.servlet.http.Part;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -37,10 +42,20 @@ class TranscriptionService {
                 directory = Files.createTempDirectory(settings.workDirectory().toAbsolutePath(), "longscript-");
                 video = directory.resolve("input.mp4");
                 audio = directory.resolve("audio.mp3");
-                try (var input = file.getInputStream()) {
-                    measurement.videoBytes = Files.copy(input, video);
+                try {
+                    measurement.videoBytes = save(file, video);
+                } finally {
+                    measurement.save = elapsed(start);
                 }
-                measurement.duration = probe.probe(video);
+                if (settings.asrMock() && settings.benchmarkSha256()) {
+                    measurement.videoSha256 = sha256(video);
+                }
+                long probeStarted = System.nanoTime();
+                try {
+                    measurement.duration = probe.probe(video);
+                } finally {
+                    measurement.probe = elapsed(probeStarted);
+                }
             } finally {
                 measurement.saveProbe = elapsed(start);
             }
@@ -69,6 +84,27 @@ class TranscriptionService {
         }
     }
 
+    static long save(Part file, Path video) throws IOException {
+        long expected = file.getSize();
+        file.write(video.toAbsolutePath().normalize().toString());
+        if (!Files.isRegularFile(video) || Files.size(video) != expected) {
+            throw new IOException("Uploaded file length changed during save");
+        }
+        return expected;
+    }
+
+    private static String sha256(Path video) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (var input = new DigestInputStream(Files.newInputStream(video), digest)) {
+                input.transferTo(OutputStream.nullOutputStream());
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Missing SHA-256", e);
+        }
+    }
+
     private static boolean delete(Path path) {
         if (path != null) {
             try {
@@ -87,16 +123,21 @@ class TranscriptionService {
     static final class Measurement {
         final String id = UUID.randomUUID().toString();
         Long videoBytes;
+        String videoSha256;
         Double duration;
         Long audioBytes;
         Double audioDuration;
         Double saveProbe;
+        Double save;
+        Double probe;
         Double extract;
         Double asr;
 
         String serverTiming() {
             var timings = new java.util.ArrayList<String>();
             add(timings, "save_probe", saveProbe);
+            add(timings, "save", save);
+            add(timings, "probe", probe);
             add(timings, "extract", extract);
             add(timings, "asr", asr);
             return String.join(", ", timings);

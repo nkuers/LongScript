@@ -44,5 +44,6 @@ bin/
 **/transcript*.txt
 /benchmarks/**/private/
 **/longscript-*/
+**/upload_*.tmp
 .idea/
 *.iml

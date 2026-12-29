@@ -1,4 +1,4 @@
-# LongScript V0.1.0
+# LongScript V0.1.1
 
 在本机网页选择一份普通话 MP4，等待同步转写完成，再下载与预览一致的 UTF-8 TXT。应用在本地提取第一条音轨，真实模式把该音频发送到阿里云百炼的 qwen3-asr-flash。
 
@@ -13,7 +13,7 @@ $env:FFMPEG_PATH = 'F:/ffmpeg-2026-12-24/bin/ffmpeg.exe'
 $env:FFPROBE_PATH = 'F:/ffmpeg-2026-12-24/bin/ffprobe.exe'
 Set-Location backend
 .\mvnw.cmd clean verify
-java -jar .\target\longscript-0.1.0.jar
+java -jar .\target\longscript-0.1.1.jar
 ```
 
 打开 [本机转写页](http://127.0.0.1:8080/)，选择获准发送给百炼的 MP4，点击「开始转写」。网页会按服务端公布的文件上限在上传前拦截超限文件。成功后可以反复点「下载 TXT」。按 Ctrl+C 退出应用。开发时也可在 `backend` 运行 `.\mvnw.cmd spring-boot:run`。
@@ -32,11 +32,13 @@ $env:MAVEN_USER_HOME = Join-Path (Get-Location) '.work/maven-home'
 | `ASR_MODEL` | `qwen3-asr-flash` |
 | `ASR_MOCK` | `false`。显式设为 `true` 启用显示测试稿件的模拟模式 |
 | `FFMPEG_PATH`、`FFPROBE_PATH` | 默认从 PATH 查找 `ffmpeg`、`ffprobe`。也可指定可执行文件的绝对路径 |
-| `MAX_FILE_SIZE`、`MAX_REQUEST_SIZE` | `200MB`、`205MB`。Spring Boot 按 200 MiB、205 MiB 解析 |
-| `MAX_VIDEO_DURATION` | `180s`。云端适配器另外检查提取音频是否超过 300 秒、Base64 Data URI 是否超过 10 MB |
+| `MAX_FILE_SIZE`、`MAX_REQUEST_SIZE` | 日常默认 `200MB`、`205MB`。大文件实验显式使用 `10240MB`、`10245MB`，请求上限包含 multipart 封装 |
+| `MAX_VIDEO_DURATION` | 日常默认 `180s`，大文件实验显式使用 `2h`。适配器另行校验提取后音频最长 5 分钟、Base64 Data URI 最大 10 MB |
 | `FFPROBE_TIMEOUT`、`FFMPEG_TIMEOUT` | 每次探测 `10s`、提取 `45s` |
 | `ASR_CONNECT_TIMEOUT`、`ASR_RESPONSE_TIMEOUT` | `8s`、`90s`，后者覆盖完整响应读取 |
-| `PORT`、`LONGSCRIPT_TEMP_DIR` | `8080`、Java 系统临时目录。自定义临时目录须已存在且可写 |
+| `PORT`、`LONGSCRIPT_TEMP_DIR` | `8080`、Java 启动时的工作目录。multipart 暂存与媒体处理共用此位置，可指定已存在且可写的绝对路径 |
+
+大文件实验将 multipart 暂存和工作目录放在同一文件系统。对照实验为原复制路径预留两份原视频和音频输出的空间，7 GB 测试要求至少 20 GiB 可用空间。
 
 若旧 PowerShell 窗口还没继承已设置的用户变量，可重新打开终端，或用下列命令导入当前进程。
 
@@ -58,6 +60,7 @@ foreach ($name in 'DASHSCOPE_API_KEY', 'ASR_ENDPOINT', 'ASR_MODEL') {
 | 400 | `INVALID_FILE` | 确认表单只含一个名为 `file` 的非空 MP4 |
 | 413 | `FILE_TOO_LARGE` | 检查视频大小与 multipart 请求上限 |
 | 422 | `INVALID_MEDIA`、`NO_AUDIO`、`TOO_LONG`、`AUDIO_TOO_LARGE` | 检查 MP4 容器、视频流、音轨、时长和模型输入大小 |
+| 422 | `ASR_AUDIO_TOO_LONG` | 视频已上传并提取音轨，提取的音频超过百炼单次识别的 5 分钟上限 |
 | 422 | `NO_SPEECH` | 检查音轨中是否有可辨识的语音。云端可能已处理并计费 |
 | 503 | `MEDIA_TOOL_UNAVAILABLE`、`ASR_NOT_CONFIGURED` | 检查两个媒体命令、当前进程的密钥及 HTTPS 端点 |
 | 503 | `PROCESS_INTERRUPTED` | 检查应用是否正在关闭 |
@@ -84,3 +87,5 @@ foreach ($name in 'DASHSCOPE_API_KEY', 'ASR_ENDPOINT', 'ASR_MODEL') {
 脚本默认使用独立端口，结束后关闭启动的应用和浏览器。使用 `-Port` 改端口，使用 `-BrowserPath` 指定浏览器。Benchmark 表默认追加到 `benchmarks/v0.1.0/raw.csv`，可通过 `-OutputCsv` 指定自己的记录。下载原稿、浏览器配置和运行日志位于已忽略的 `scripts/.work/`。含隐私的参考文本可放在已忽略的 `samples/` 中。
 
 本次实测和验收见 [Benchmark 01](benchmarks/v0.1.0/report.md)。百炼约束及请求字段见 [非实时语音识别指南](https://help.aliyun.com/zh/model-studio/non-realtime-speech-recognition-user-guide) 和 [Qwen3-ASR HTTP API](https://help.aliyun.com/zh/model-studio/qwen-asr-api-reference)。
+
+V0.1.1 的同卷保存对照和整文件重传试验使用 Python 3.10+、psutil、JDK 21 和 FFmpeg。浏览器采样另需 Edge 或 Chrome 及 Node.js 22+。`scripts/pre_v02.py` 固定使用 Mock，`scripts/upload_interruption.py` 只中止本机测试连接。执行命令、运行编号和测量口径见 [前置实验清单](benchmarks/pre-v0.2/manifest.md) 和 [对照报告](benchmarks/pre-v0.2/report.md)。
