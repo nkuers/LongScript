@@ -37,6 +37,12 @@
     #error { margin: 12px 0 0; color: #9b2826; }
     .result-header { justify-content: space-between; }
     pre { margin: 14px 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; }
+    #direct-upload { display: grid; gap: 10px; }
+    #direct-upload label { margin: 0; }
+    #direct-sessions, #direct-workers { padding: 7px; max-width: 100%; font: inherit; }
+    #direct-progress { width: 100%; accent-color: var(--primary); }
+    #direct-error { color: #9b2826; margin: 0; }
+    #direct-confirmed { font-variant-numeric: tabular-nums; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -65,6 +71,31 @@
       <a id="download" download="transcript.txt">下载 TXT</a>
     </div>
     <pre id="preview" tabindex="0"></pre>
+  </section>
+  <section id="direct-upload" aria-labelledby="direct-title" hidden>
+    <h2 id="direct-title">大文件直传</h2>
+    <p id="direct-limits" class="hint"></p>
+    <label for="direct-sessions">上传会话</label>
+    <select id="direct-sessions"><option value="">新建上传</option></select>
+    <label for="direct-file">选择或重新选择原始 MP4</label>
+    <input id="direct-file" type="file" accept=".mp4,video/mp4">
+    <div class="actions">
+      <label for="direct-workers">分片并发</label>
+      <select id="direct-workers"></select>
+    </div>
+    <progress id="direct-progress" value="0" max="1" aria-label="文件上传进度"></progress>
+    <div id="direct-confirmed"></div>
+    <div id="direct-status" role="status"></div>
+    <p id="direct-error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="direct-start" type="button">上传或继续</button>
+      <button id="direct-pause" type="button" disabled>暂停</button>
+      <button id="direct-delete" type="button" disabled>取消或删除</button>
+      <button id="direct-transcribe" type="button" disabled>转写已上传文件</button>
+      <a id="direct-download" download="transcript.txt" hidden>下载 TXT</a>
+    </div>
+    <pre id="direct-preview" tabindex="0" hidden></pre>
+    <p id="direct-verification" class="hint"></p>
   </section>
 </main>
 <script>
@@ -197,5 +228,6 @@
     xhr.send(data);
   });
 </script>
+<script type="module" src="/upload.js"></script>
 </body>
 </html>

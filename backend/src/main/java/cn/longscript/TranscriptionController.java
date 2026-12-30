@@ -4,6 +4,7 @@ import static cn.longscript.TranscriptionException.ErrorCode.*;
 import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 import static org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE;
 
+import cn.longscript.upload.UploadService;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -15,6 +16,7 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.web.servlet.MultipartProperties;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -32,17 +34,22 @@ class TranscriptionController {
     private final Settings settings;
     private final MultipartProperties multipart;
     private final TranscriptionService service;
+    private final ObjectProvider<UploadService> upload;
 
-    TranscriptionController(Settings settings, MultipartProperties multipart, TranscriptionService service) {
+    TranscriptionController(Settings settings, MultipartProperties multipart, TranscriptionService service,
+                            ObjectProvider<UploadService> upload) {
         this.settings = settings;
         this.multipart = multipart;
         this.service = service;
+        this.upload = upload;
     }
 
     @GetMapping(value = "/api/config", produces = APPLICATION_JSON_VALUE)
     Config config() {
+        var enabled = upload.getIfAvailable();
         return new Config(settings.asrMock() ? "mock" : "real", multipart.getMaxFileSize().toBytes(),
-                settings.maxDuration().toSeconds());
+                settings.maxDuration().toSeconds(),
+                enabled == null ? UploadService.UploadConfig.disabled() : enabled.config());
     }
 
     @PostMapping(value = "/api/transcriptions", consumes = MULTIPART_FORM_DATA_VALUE, produces = APPLICATION_JSON_VALUE)
@@ -104,7 +111,7 @@ class TranscriptionController {
         return file;
     }
 
-    record Config(String mode, long maxFileBytes, long maxDurationSeconds) {}
+    record Config(String mode, long maxFileBytes, long maxDurationSeconds, UploadService.UploadConfig upload) {}
     record Transcript(String text, String fileName) {}
 }
 

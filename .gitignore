@@ -45,5 +45,6 @@ bin/
 /benchmarks/**/private/
 **/longscript-*/
 **/upload_*.tmp
+**/__pycache__/
 .idea/
 *.iml

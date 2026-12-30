@@ -2,7 +2,7 @@ package cn.longscript;
 
 import org.springframework.http.HttpStatus;
 
-final class TranscriptionException extends RuntimeException {
+public final class TranscriptionException extends RuntimeException {
     enum ErrorCode {
         INVALID_FILE(HttpStatus.BAD_REQUEST, "请选择且仅上传一个非空的 MP4 文件。"),
         FILE_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "文件或上传请求超过大小上限。"),
@@ -38,5 +38,17 @@ final class TranscriptionException extends RuntimeException {
     TranscriptionException(ErrorCode code) {
         super(code.name());
         this.code = code;
+    }
+
+    public HttpStatus status() {
+        return code.status;
+    }
+
+    public String code() {
+        return code.name();
+    }
+
+    public String clientMessage() {
+        return code.message;
     }
 }

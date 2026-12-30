@@ -4,6 +4,7 @@ import static cn.longscript.TranscriptionException.ErrorCode.INTERNAL_ERROR;
 
 import jakarta.servlet.http.Part;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,12 +14,13 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
-class TranscriptionService {
+public class TranscriptionService {
     private static final Logger log = LoggerFactory.getLogger(TranscriptionService.class);
     private final Settings settings;
     private final MediaProbe probe;
@@ -33,6 +35,28 @@ class TranscriptionService {
     }
 
     String transcribe(Part file, Measurement measurement) {
+        return transcribe(video -> save(file, video), measurement, settings.asrMock() && settings.benchmarkSha256());
+    }
+
+    public StoredTranscript transcribeStored(Supplier<InputStream> source, long expectedBytes) {
+        Measurement measurement = new Measurement();
+        String result = "INTERNAL_ERROR";
+        try {
+            String text = transcribe(video -> saveObject(source, video, expectedBytes), measurement, false);
+            result = "OK";
+            return new StoredTranscript(text, "transcript.txt", measurement.videoBytes, measurement.save,
+                    measurement.videoBytes + measurement.audioBytes);
+        } catch (TranscriptionException e) {
+            result = e.code.name();
+            throw e;
+        } finally {
+            log.info("request_id={} source=object mode={} result={} video_bytes={} audio_bytes={} timing={}",
+                    measurement.id, settings.asrMock() ? "mock" : "real", result, measurement.videoBytes,
+                    measurement.audioBytes, measurement.serverTiming());
+        }
+    }
+
+    private String transcribe(VideoSource source, Measurement measurement, boolean benchmarkSha256) {
         Path directory = null;
         Path video = null;
         Path audio = null;
@@ -43,11 +67,11 @@ class TranscriptionService {
                 video = directory.resolve("input.mp4");
                 audio = directory.resolve("audio.mp3");
                 try {
-                    measurement.videoBytes = save(file, video);
+                    measurement.videoBytes = source.save(video);
                 } finally {
                     measurement.save = elapsed(start);
                 }
-                if (settings.asrMock() && settings.benchmarkSha256()) {
+                if (benchmarkSha256) {
                     measurement.videoSha256 = sha256(video);
                 }
                 long probeStarted = System.nanoTime();
@@ -92,6 +116,32 @@ class TranscriptionService {
         }
         return expected;
     }
+
+    private static long saveObject(Supplier<InputStream> supplier, Path video, long expected) throws IOException {
+        long total = 0;
+        try (var source = supplier.get(); var target = Files.newOutputStream(video)) {
+            byte[] buffer = new byte[256 * 1024];
+            for (int read; (read = source.read(buffer)) != -1; ) {
+                total += read;
+                if (total > expected) {
+                    throw new IOException("Object exceeded its verified length");
+                }
+                target.write(buffer, 0, read);
+            }
+        }
+        if (total != expected) {
+            throw new IOException("Object length changed");
+        }
+        return total;
+    }
+
+    @FunctionalInterface
+    private interface VideoSource {
+        long save(Path path) throws IOException;
+    }
+
+    public record StoredTranscript(String text, String fileName, long downloadBytes, double downloadMs,
+                                   long temporaryBytes) {}
 
     private static String sha256(Path video) throws IOException {
         try {
